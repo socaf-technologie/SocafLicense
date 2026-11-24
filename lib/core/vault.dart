@@ -1,0 +1,103 @@
+// Secure storage: reseller key (Android Keystore-backed), PIN (salted PBKDF2), history of issued licences.
+import 'dart:convert';
+import 'dart:math';
+
+import 'package:cryptography/cryptography.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+
+import 'license_core.dart';
+
+class HistoryEntry {
+  HistoryEntry({required this.date, required this.customer, required this.machine, required this.expires, required this.key});
+
+  final String date;
+  final String customer;
+  final String machine;
+  final String? expires; // null = perpetual
+  final String key;
+
+  Map<String, dynamic> toMap() =>
+      {'date': date, 'customer': customer, 'machine': machine, 'expires': expires, 'key': key};
+
+  factory HistoryEntry.fromMap(Map<String, dynamic> m) => HistoryEntry(
+      date: m['date'] as String,
+      customer: m['customer'] as String,
+      machine: m['machine'] as String,
+      expires: m['expires'] as String?,
+      key: m['key'] as String);
+}
+
+class PinLockedException implements Exception {
+  PinLockedException(this.until);
+  final DateTime until;
+}
+
+class Vault {
+  Vault([FlutterSecureStorage? storage]) : _s = storage ?? const FlutterSecureStorage();
+
+  final FlutterSecureStorage _s;
+  static const _maxFails = 5;
+  static final _kdf = Pbkdf2(macAlgorithm: Hmac.sha256(), iterations: 100000, bits: 256);
+
+  // -- reseller identity --------------------------------------------------------------
+  Future<ResellerIdentity?> loadIdentity() async {
+    final text = await _s.read(key: 'identity');
+    return text == null ? null : ResellerIdentity.fromJson(text);
+  }
+
+  Future<void> saveIdentity(ResellerIdentity identity) =>
+      _s.write(key: 'identity', value: jsonEncode(identity.toMap()));
+
+  // -- PIN ----------------------------------------------------------------------------
+  Future<bool> hasPin() async => await _s.read(key: 'pin_hash') != null;
+
+  Future<List<int>> _hash(String pin, List<int> salt) async =>
+      (await _kdf.deriveKeyFromPassword(password: pin, nonce: salt)).extractBytes();
+
+  Future<void> setPin(String pin) async {
+    final salt = List<int>.generate(16, (_) => Random.secure().nextInt(256));
+    await _s.write(key: 'pin_salt', value: base64.encode(salt));
+    await _s.write(key: 'pin_hash', value: base64.encode(await _hash(pin, salt)));
+    await _s.write(key: 'pin_fails', value: '0');
+  }
+
+  /// True when the PIN is right. After 5 wrong PINs the app locks for a growing delay.
+  Future<bool> checkPin(String pin) async {
+    final until = int.tryParse(await _s.read(key: 'pin_lock_until') ?? '') ?? 0;
+    final now = DateTime.now().millisecondsSinceEpoch;
+    if (until > now) throw PinLockedException(DateTime.fromMillisecondsSinceEpoch(until));
+    final salt = base64.decode(await _s.read(key: 'pin_salt') ?? '');
+    final stored = await _s.read(key: 'pin_hash');
+    final ok = stored != null && base64.encode(await _hash(pin, salt)) == stored;
+    var fails = int.tryParse(await _s.read(key: 'pin_fails') ?? '') ?? 0;
+    if (ok) {
+      await _s.write(key: 'pin_fails', value: '0');
+      return true;
+    }
+    fails += 1;
+    await _s.write(key: 'pin_fails', value: '$fails');
+    if (fails >= _maxFails) {
+      final seconds = 30 * pow(2, min(fails - _maxFails, 6)).toInt();
+      await _s.write(key: 'pin_lock_until', value: '${now + seconds * 1000}');
+    }
+    return false;
+  }
+
+  Future<bool> biometricEnabled() async => await _s.read(key: 'biometric') == '1';
+  Future<void> setBiometric(bool on) => _s.write(key: 'biometric', value: on ? '1' : '0');
+
+  // -- history ------------------------------------------------------------------------
+  Future<List<HistoryEntry>> history() async {
+    final text = await _s.read(key: 'history');
+    if (text == null) return [];
+    return [for (final m in jsonDecode(text) as List) HistoryEntry.fromMap(m as Map<String, dynamic>)];
+  }
+
+  Future<void> addHistory(HistoryEntry entry) async {
+    final all = await history();
+    await _s.write(key: 'history', value: jsonEncode([entry, ...all].map((e) => e.toMap()).toList()));
+  }
+
+  /// Removes everything (key, PIN, history).
+  Future<void> wipe() => _s.deleteAll();
+}

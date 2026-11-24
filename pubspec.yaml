@@ -1,0 +1,27 @@
+name: socaf_license
+description: "Génération de licences SOCAF WEIGH AGRI par les revendeurs."
+publish_to: 'none'
+version: 0.1.0+1
+
+environment:
+  sdk: ^3.13.7
+
+dependencies:
+  cryptography: ^2.9.0
+  file_picker: ^13.3.2
+  flutter:
+    sdk: flutter
+  flutter_secure_storage: ^11.2.0
+  local_auth: ^3.0.2
+  mobile_scanner: ^7.5.0
+  path_provider: ^2.1.6
+  qr_flutter: ^4.1.0
+  share_plus: ^13.3.1
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+flutter:
+  uses-material-design: true

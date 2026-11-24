@@ -1,0 +1,16 @@
+{
+ "reseller_seed": "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI=",
+ "cert": "eyJpZCI6InZlYzAwMDAxIiwicHViIjoiZ1RsM0RxaDlGMTlXbzFSbXcweCt6TXVOaXBHMDdqZWlYZllQVzQvSnM1UT0iLCJyZXNlbGxlciI6IlJldmVuZGV1ciBUZXN0IiwidW50aWwiOm51bGwsInYiOjF9.1DMyjBhIVAbXTZMcqyvG7-7gGRh8MNgFRsXL12QoSOHt6C6ah7plSqTtPs54HqqK4mGPJ7xBUgybh5R-7mQ5Cg",
+ "payload": {
+  "v": 1,
+  "id": "vec000000001",
+  "product": "SOCAF-WEIGH-AGRI",
+  "customer": "Soci\u00e9t\u00e9 \u00c9b\u00e8ne",
+  "machine": "A50CC-45153-37664-AE4FC",
+  "issued": "2026-11-06",
+  "expires": null,
+  "issuer": "Revendeur Test"
+ },
+ "root_public": "iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w=",
+ "licence": "SW2.eyJjdXN0b21lciI6IlNvY2lcdTAwZTl0XHUwMGU5IFx1MDBjOWJcdTAwZThuZSIsImV4cGlyZXMiOm51bGwsImlkIjoidmVjMDAwMDAwMDAxIiwiaXNzdWVkIjoiMjAyNi0xMS0wNiIsImlzc3VlciI6IlJldmVuZGV1ciBUZXN0IiwibWFjaGluZSI6IkE1MENDLTQ1MTUzLTM3NjY0LUFFNEZDIiwicHJvZHVjdCI6IlNPQ0FGLVdFSUdILUFHUkkiLCJ2IjoxfQ.BOHsII47CTVzLrWA3oZrPyLdE11KDscd4zG92deB9GhSuMYomIPTFibSrkCvtivbmRs6b1NWtEDlwST6mDdYCQ.eyJpZCI6InZlYzAwMDAxIiwicHViIjoiZ1RsM0RxaDlGMTlXbzFSbXcweCt6TXVOaXBHMDdqZWlYZllQVzQvSnM1UT0iLCJyZXNlbGxlciI6IlJldmVuZGV1ciBUZXN0IiwidW50aWwiOm51bGwsInYiOjF9.1DMyjBhIVAbXTZMcqyvG7-7gGRh8MNgFRsXL12QoSOHt6C6ah7plSqTtPs54HqqK4mGPJ7xBUgybh5R-7mQ5Cg"
+}
