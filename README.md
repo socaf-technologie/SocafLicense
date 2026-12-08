@@ -21,8 +21,11 @@ acceptées par l'application Windows (format `SW2`, signature Ed25519 d'un reven
 ## Émettre une licence
 
 1. Sur l'écran d'activation de l'application Windows, un **QR code** et le code machine du disque sont affichés.
-2. Dans l'application : *Nouvelle licence* → scanner le QR code (ou saisir le code) → nom du client → validité
-   (1 an, jusqu'à une date, illimitée) → *Générer*.
+2. Dans l'application : *Nouvelle licence* → scanner le QR code (ou saisir le code) → référence de l'entreprise
+   (la sienne si elle a déjà une licence, sinon *Nouvelle*) → nom et téléphone de l'entreprise → formule
+   (Local, Pro, Cloud, Enterprise) → validité (1 an, jusqu'à une date, illimitée) → *Générer*.
+   La licence suit le format unique de `socafweigh-contracts` (`contracts/socafweigh/03-formats-json.md`, § 1) :
+   `plan` et `company` (`ref`, `name`, `contact1`) sont obligatoires pour le raccordement au serveur.
 3. Partager la clé (WhatsApp, e-mail, SMS), l'envoyer en fichier `.lic`, ou la faire scanner (QR code).
    Le client la colle (ou charge le fichier) dans l'écran d'activation.
 
