@@ -3,6 +3,9 @@
 //   SW2.<body>.<sig>.<cert>.<certsig>
 //   body = base64url(canonical JSON payload), signed text = "SW2.<body>" with the reseller's Ed25519 key,
 //   cert/certsig = the reseller certificate signed by the vendor (kept as received at import).
+//
+// Payload: the single format of socafweigh-contracts, contracts/socafweigh/03-formats-json.md, section 1
+// (v, id, product, plan, company {ref, name, contact1}, machine, issued, expires).
 import 'dart:convert';
 import 'dart:math';
 import 'dart:typed_data';
@@ -34,6 +37,7 @@ String _value(Object? v) {
   if (v == null) return 'null';
   if (v is String) return _string(v);
   if (v is bool || v is int) return v.toString();
+  if (v is Map<String, Object?>) return canonicalJson(v); // nested object (company): keys sorted too
   throw ArgumentError('Unsupported JSON value: $v');
 }
 
@@ -82,6 +86,36 @@ String? parseMachineCode(String raw) {
     text = [for (var i = 0; i < 20; i += 5) text.substring(i, i + 5)].join('-');
   }
   return _machinePattern.hasMatch(text) ? text : null;
+}
+
+/// Formulas of the contract (field "plan"). "basic" is the former name of "local".
+const List<String> plans = ['local', 'pro', 'cloud', 'enterprise'];
+
+/// Labels shown in the form.
+const Map<String, String> planLabels = {'local': 'Local', 'pro': 'Pro', 'cloud': 'Cloud', 'enterprise': 'Enterprise'};
+
+/// Characters of a company reference: no 0/O, 1/I/L (read on a phone or typed without mistakes).
+const String refAlphabet = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+final RegExp _refPattern = RegExp('^C[$refAlphabet]{9}\$');
+
+/// Company reference typed by the reseller (spaces and case ignored), or null when invalid.
+String? parseCompanyRef(String raw) {
+  final text = raw.replaceAll(RegExp(r'\s'), '').toUpperCase();
+  return _refPattern.hasMatch(text) ? text : null;
+}
+
+/// New company reference: "C" + 9 characters. It never changes afterwards (key of the company on the server).
+String newCompanyRef([Random? random]) {
+  final r = random ?? Random.secure();
+  return 'C${List.generate(9, (_) => refAlphabet[r.nextInt(refAlphabet.length)]).join()}';
+}
+
+/// Ivorian phone number: 10 digits, without +225 nor spaces; null when invalid.
+String? parsePhone(String raw) {
+  var text = raw.replaceAll(RegExp(r'[\s.\-]'), '');
+  if (text.startsWith('+225')) text = text.substring(4);
+  if (text.startsWith('00225')) text = text.substring(5);
+  return RegExp(r'^\d{10}$').hasMatch(text) ? text : null;
 }
 
 /// A reseller: private key (32-byte seed) and certificate received from the vendor.
@@ -143,18 +177,53 @@ DateTime addYears(DateTime day, int years) {
   return DateTime(day.year + years, day.month, feb29 ? 28 : day.day);
 }
 
+/// Signs [payload] with the reseller's key: `SW2.<body>.<sig>.<cert>.<certsig>`.
+Future<String> signAsReseller(ResellerIdentity reseller, Map<String, Object?> payload) async {
+  final body = b64url(utf8.encode(canonicalJson(payload)));
+  final algorithm = Ed25519();
+  final pair = await algorithm.newKeyPairFromSeed(reseller.seed);
+  final signature = await algorithm.sign(utf8.encode('SW2.$body'), keyPair: pair);
+  return 'SW2.$body.${b64url(signature.bytes)}.${reseller.cert}';
+}
+
+/// Checks an SW2 key as the Windows application does (token.py, verify): certificate signed by the vendor's
+/// root key, licence signed by the certified reseller key. Returns the payload; throws [LicenseException].
+Future<Map<String, dynamic>> verifyResellerLicense(String key, List<int> rootPublicKey) async {
+  final parts = key.replaceAll(RegExp(r'\s'), '').split('.');
+  if (parts.length != 5 || parts[0] != 'SW2') throw LicenseException('Clé de licence invalide.');
+  final algorithm = Ed25519();
+  Future<void> check(List<int> pub, String sig, String text) async {
+    final ok = await algorithm.verify(utf8.encode(text),
+        signature: Signature(unb64url(sig), publicKey: SimplePublicKey(pub, type: KeyPairType.ed25519)));
+    if (!ok) throw LicenseException('Clé de licence invalide (signature incorrecte).');
+  }
+
+  await check(rootPublicKey, parts[4], 'CERT.${parts[3]}');
+  final cert = jsonDecode(utf8.decode(unb64url(parts[3]))) as Map<String, dynamic>;
+  await check(base64.decode(cert['pub'] as String), parts[2], 'SW2.${parts[1]}');
+  return jsonDecode(utf8.decode(unb64url(parts[1]))) as Map<String, dynamic>;
+}
+
 Future<IssuedLicense> issueLicense(
   ResellerIdentity reseller, {
   required String machine,
-  required String customer,
+  required String companyRef,
+  required String companyName,
+  required String companyPhone,
+  required String plan,
   DateTime? expires,
   DateTime? today,
   String? id,
 }) async {
   final code = parseMachineCode(machine);
   if (code == null) throw LicenseException('Code machine invalide (4 groupes de 5 caractères).');
-  final name = customer.trim();
-  if (name.isEmpty) throw LicenseException('Saisissez le nom du client.');
+  final ref = parseCompanyRef(companyRef);
+  if (ref == null) throw LicenseException("Référence de l'entreprise invalide : C suivi de 9 caractères (sans 0, O, 1, I, L).");
+  final name = companyName.trim();
+  if (name.isEmpty) throw LicenseException("Saisissez le nom de l'entreprise.");
+  final phone = parsePhone(companyPhone);
+  if (phone == null) throw LicenseException("Téléphone de l'entreprise invalide : 10 chiffres, sans +225.");
+  if (!plans.contains(plan)) throw LicenseException('Choisissez la formule.');
   final now = today ?? DateTime.now();
   final until = reseller.validUntil;
   if (until != null && DateTime(now.year, now.month, now.day).isAfter(until)) {
@@ -168,15 +237,11 @@ Future<IssuedLicense> issueLicense(
     'v': 1,
     'id': id ?? List.generate(12, (_) => random.nextInt(16).toRadixString(16)).join(),
     'product': 'SOCAF-WEIGH-AGRI',
-    'customer': name,
+    'plan': plan,
+    'company': <String, Object?>{'ref': ref, 'name': name, 'contact1': phone},
     'machine': code,
     'issued': _day(now),
     'expires': expires == null ? null : _day(expires),
-    'issuer': reseller.name,
   };
-  final body = b64url(utf8.encode(canonicalJson(payload)));
-  final algorithm = Ed25519();
-  final pair = await algorithm.newKeyPairFromSeed(reseller.seed);
-  final signature = await algorithm.sign(utf8.encode('SW2.$body'), keyPair: pair);
-  return IssuedLicense(key: 'SW2.$body.${b64url(signature.bytes)}.${reseller.cert}', payload: payload);
+  return IssuedLicense(key: await signAsReseller(reseller, payload), payload: payload);
 }

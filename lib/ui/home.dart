@@ -52,6 +52,12 @@ class _HomePageState extends State<HomePage> {
 
 enum Validity { year, date, perpetual }
 
+/// Name of the company of a licence (format 03-formats-json.md), or "customer" for the keys issued before it.
+String licenceName(Map<String, Object?> payload) {
+  final company = payload['company'];
+  return company is Map ? '${company['name']}' : '${payload['customer'] ?? ''}';
+}
+
 class NewLicenseTab extends StatefulWidget {
   const NewLicenseTab({super.key, required this.vault, required this.identity, required this.onIssued});
 
@@ -65,7 +71,10 @@ class NewLicenseTab extends StatefulWidget {
 
 class _NewLicenseTabState extends State<NewLicenseTab> {
   final _machine = TextEditingController();
-  final _customer = TextEditingController();
+  final _ref = TextEditingController();
+  final _company = TextEditingController();
+  final _phone = TextEditingController();
+  String? _plan;
   Validity _validity = Validity.year;
   DateTime? _date;
   String? _error;
@@ -104,10 +113,16 @@ class _NewLicenseTabState extends State<NewLicenseTab> {
         Validity.date => _date ?? (throw LicenseException('Choisissez la date d\'expiration.')),
         Validity.perpetual => null,
       };
-      final issued = await issueLicense(widget.identity, machine: _machine.text, customer: _customer.text, expires: expires);
+      final issued = await issueLicense(widget.identity,
+          machine: _machine.text,
+          companyRef: _ref.text,
+          companyName: _company.text,
+          companyPhone: _phone.text,
+          plan: _plan ?? '',
+          expires: expires);
       await widget.vault.addHistory(HistoryEntry(
           date: issued.payload['issued'] as String,
-          customer: issued.payload['customer'] as String,
+          customer: licenceName(issued.payload),
           machine: issued.payload['machine'] as String,
           expires: issued.payload['expires'] as String?,
           key: issued.key));
@@ -135,7 +150,33 @@ class _NewLicenseTabState extends State<NewLicenseTab> {
         ),
       ),
       const SizedBox(height: 14),
-      TextField(controller: _customer, textCapitalization: TextCapitalization.words, decoration: const InputDecoration(labelText: 'Nom du client', border: OutlineInputBorder())),
+      TextField(
+        controller: _ref,
+        textCapitalization: TextCapitalization.characters,
+        decoration: InputDecoration(
+          labelText: "Référence de l'entreprise",
+          hintText: 'CD3J89VWMP',
+          helperText: "Celle de l'entreprise si elle a déjà une licence ; sinon, une nouvelle.",
+          border: const OutlineInputBorder(),
+          suffixIcon: TextButton(onPressed: () => setState(() => _ref.text = newCompanyRef()), child: const Text('Nouvelle')),
+        ),
+      ),
+      const SizedBox(height: 14),
+      TextField(controller: _company, textCapitalization: TextCapitalization.words, decoration: const InputDecoration(labelText: "Nom de l'entreprise", border: OutlineInputBorder())),
+      const SizedBox(height: 14),
+      TextField(
+          controller: _phone,
+          keyboardType: TextInputType.phone,
+          decoration: const InputDecoration(labelText: "Téléphone de l'entreprise", hintText: '0708091011', helperText: '10 chiffres, sans +225', border: OutlineInputBorder())),
+      const SizedBox(height: 18),
+      Text('Formule', style: Theme.of(context).textTheme.titleSmall),
+      const SizedBox(height: 6),
+      SegmentedButton<String>(
+        segments: [for (final p in plans) ButtonSegment(value: p, label: Text(planLabels[p]!))],
+        selected: {?_plan},
+        emptySelectionAllowed: true,
+        onSelectionChanged: (s) => setState(() => _plan = s.isEmpty ? _plan : s.first),
+      ),
       const SizedBox(height: 18),
       Text('Validité', style: Theme.of(context).textTheme.titleSmall),
       const SizedBox(height: 6),
@@ -168,7 +209,7 @@ class ResultPage extends StatelessWidget {
 
   Future<void> _shareFile(BuildContext context) async {
     final dir = await getTemporaryDirectory();
-    final name = (issued.payload['customer'] as String).replaceAll(RegExp(r'[^A-Za-z0-9]+'), '_');
+    final name = licenceName(issued.payload).replaceAll(RegExp(r'[^A-Za-z0-9]+'), '_');
     final file = File('${dir.path}/licence_$name.lic');
     await file.writeAsString('${issued.key}\n');
     await SharePlus.instance.share(ShareParams(files: [XFile(file.path)], text: 'Licence SOCAF WEIGH AGRI'));
@@ -181,7 +222,9 @@ class ResultPage extends StatelessWidget {
     return Scaffold(
       appBar: AppBar(title: const Text('Licence générée')),
       body: ListView(padding: const EdgeInsets.all(20), children: [
-        Text('${p['customer']}', style: Theme.of(context).textTheme.titleLarge),
+        Text(licenceName(p), style: Theme.of(context).textTheme.titleLarge),
+        if (p['company'] is Map) Text("Référence : ${(p['company'] as Map)['ref']} · Tél. : ${(p['company'] as Map)['contact1']}"),
+        if (p['plan'] != null) Text('Formule : ${planLabels[p['plan']] ?? p['plan']}'),
         Text('Disque : ${p['machine']}'),
         Text(expires == null ? 'Validité : illimitée' : 'Expire le $expires'),
         const SizedBox(height: 16),
