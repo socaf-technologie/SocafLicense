@@ -1,0 +1,28 @@
+# Modèle du fichier android/key.properties (LM2-4).
+#
+# Copiez-le sous le nom android/key.properties et remplissez les quatre champs
+# avec la clé de RECETTE. Ce fichier-ci est un modèle : il ne contient aucune
+# valeur réelle et ne doit jamais en contenir.
+#
+# android/key.properties n'est pas commité : android/.gitignore l'exclut, avec
+# les fichiers .jks et .keystore. La clé elle-même reste hors du dépôt.
+#
+# Sans ce fichier, « flutter build apk --release » S'ARRETE. C'est voulu : un
+# APK de recette est signé par la clé de recette, ou il n'existe pas.
+#
+# Pour essayer une version release sans cette clé, il faut le demander :
+#   ORG_GRADLE_PROJECT_autoriserCleDebogage=true flutter build apk --release
+# La construction prévient alors, en clair, que l'APK n'est pas de recette.
+#
+# Pour vérifier avec quelle clé un APK est signé :
+#   apksigner verify --print-certs build/app/outputs/flutter-apk/app-release.apk
+# Un APK de débogage porte « CN=Android Debug » : ce n'est pas un APK de recette.
+
+# Chemin du magasin de clés, absolu ou relatif au dossier android/.
+storeFile=/chemin/vers/socaf-recette.jks
+# Mot de passe du magasin.
+storePassword=
+# Nom de la clé dans le magasin.
+keyAlias=socaf-recette
+# Mot de passe de la clé.
+keyPassword=
