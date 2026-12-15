@@ -1,7 +1,9 @@
 // L'écran de connexion : un compte du CRM, revendeur ou technicien.
 import 'package:flutter/material.dart';
 
+import '../core/certificat.dart';
 import '../core/crm.dart';
+import '../core/license_core.dart';
 import '../core/vault.dart';
 
 /// Demande l'identifiant et le mot de passe, puis ouvre la session.
@@ -62,11 +64,16 @@ class _ConnexionPageState extends State<ConnexionPage> {
             : "Ce compte a été désactivé : contactez le fournisseur.");
       }
       await widget.vault.enregistrerSession(jetons, compte);
+      // LM1-3 : le certificat se demande à chaque connexion et se renouvelle.
+      await recevoirCertificat(crm, widget.vault, jetons.acces);
       // Le mot de passe quitte la mémoire dès qu'il a servi.
       _motDePasse.clear();
       if (mounted) widget.onConnecte();
     } on ErreurCrm catch (e) {
       if (mounted) setState(() => _erreur = '$e');
+    } on LicenseException catch (e) {
+      // Le certificat reçu ne correspond pas à la clé de ce téléphone.
+      if (mounted) setState(() => _erreur = e.message);
     } finally {
       if (mounted) setState(() => _occupe = false);
     }
