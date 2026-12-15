@@ -18,6 +18,7 @@ class HistoryEntry {
       required this.machine,
       required this.expires,
       required this.key,
+      this.plan,
       this.transmise = false});
 
   final String date;
@@ -25,6 +26,12 @@ class HistoryEntry {
   final String machine;
   final String? expires; // null = perpetual
   final String key;
+
+  /// LM2-2. La formule vendue : Local, Pro, Cloud ou Enterprise.
+  ///
+  /// Nulle pour les licences émises avant LM2-2 ; elle se retrouve alors dans
+  /// la clé, que l'historique garde entière (voir [formule]).
+  final String? plan;
 
   /// LM1-4. Vrai une fois la licence enregistrée au registre du CRM.
   ///
@@ -38,6 +45,7 @@ class HistoryEntry {
         'machine': machine,
         'expires': expires,
         'key': key,
+        'plan': plan,
         'transmise': transmise,
       };
 
@@ -47,12 +55,27 @@ class HistoryEntry {
       machine: m['machine'] as String,
       expires: m['expires'] as String?,
       key: m['key'] as String,
+      plan: m['plan'] as String?,
       // Champ absent des anciennes entrées : elles restent donc à envoyer.
       transmise: m['transmise'] == true);
 
   /// La même entrée, marquée transmise.
   HistoryEntry get marquee => HistoryEntry(
-      date: date, customer: customer, machine: machine, expires: expires, key: key, transmise: true);
+      date: date,
+      customer: customer,
+      machine: machine,
+      expires: expires,
+      key: key,
+      plan: plan,
+      transmise: true);
+
+  /// La formule à montrer, retrouvée dans la clé si elle n'a pas été enregistrée.
+  ///
+  /// LM2-2. Les téléphones déjà en service ont un historique sans formule :
+  /// plutôt que de leur laisser une colonne vide, on la relit dans la clé, qui
+  /// la porte depuis le premier jour.
+  String get formule =>
+      plan ?? chargeUtileSansControle(key)?['plan'] as String? ?? 'formule inconnue';
 }
 
 class PinLockedException implements Exception {

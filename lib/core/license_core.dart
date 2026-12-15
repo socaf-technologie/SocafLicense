@@ -186,6 +186,24 @@ Future<String> signAsReseller(ResellerIdentity reseller, Map<String, Object?> pa
   return 'SW2.$body.${b64url(signature.bytes)}.${reseller.cert}';
 }
 
+/// Relit la charge utile d'une clé SW2 **sans vérifier sa signature**.
+///
+/// LM2-2. Réservé aux clés que ce téléphone a lui-même émises et gardées : on
+/// y relit ce que l'historique n'avait pas enregistré. Pour une clé reçue
+/// d'ailleurs, c'est [verifyResellerLicense] qu'il faut appeler, car seule la
+/// signature dit si la clé est authentique.
+Map<String, dynamic>? chargeUtileSansControle(String cle) {
+  try {
+    final parties = cle.replaceAll(RegExp(r'\s'), '').split('.');
+    // Une clé SW2 compte cinq parties ; la deuxième porte la charge utile.
+    if (parties.length != 5 || parties[0] != 'SW2') return null;
+    return jsonDecode(utf8.decode(unb64url(parties[1]))) as Map<String, dynamic>;
+  } catch (_) {
+    // Une clé abîmée ne doit pas faire tomber l'écran d'historique.
+    return null;
+  }
+}
+
 /// Checks an SW2 key as the Windows application does (token.py, verify): certificate signed by the vendor's
 /// root key, licence signed by the certified reseller key. Returns the payload; throws [LicenseException].
 Future<Map<String, dynamic>> verifyResellerLicense(String key, List<int> rootPublicKey) async {

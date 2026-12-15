@@ -131,7 +131,8 @@ class _NewLicenseTabState extends State<NewLicenseTab> {
           customer: licenceName(issued.payload),
           machine: issued.payload['machine'] as String,
           expires: issued.payload['expires'] as String?,
-          key: issued.key));
+          key: issued.key,
+          plan: issued.payload['plan'] as String?));
       widget.onIssued();
       if (!mounted) return;
       await Navigator.of(context).push(MaterialPageRoute(builder: (_) => ResultPage(issued: issued)));
@@ -300,9 +301,11 @@ class HistoryTab extends StatelessWidget {
             final e = items[index - 1];
             return ListTile(
               title: Text(e.customer),
-              // L'état d'envoi se lit sur la ligne : c'est ce que le revendeur
-              // vérifie avant de quitter un chantier.
-              subtitle: Text('${e.machine}\nÉmise le ${e.date} · ${e.expires == null ? 'illimitée' : 'expire le ${e.expires}'}'
+              // LM2-2 : client, formule, date et état, les quatre informations
+              // qu'un revendeur cherche dans son historique. L'état d'envoi est
+              // ce qu'il vérifie avant de quitter un chantier.
+              subtitle: Text('${e.formule} · ${e.machine}\nÉmise le ${e.date}'
+                  ' · ${e.expires == null ? 'illimitée' : 'expire le ${e.expires}'}'
                   ' · ${e.transmise ? 'transmise' : 'à envoyer'}'),
               isThreeLine: true,
               trailing: IconButton(
