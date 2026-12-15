@@ -73,18 +73,43 @@ android {
                 println("ATTENTION : APK signé avec la clé de débogage. Ce n'est PAS un APK de recette.")
                 signingConfigs.getByName("debug")
             } else {
-                // Le coeur de LM2-4 : plutôt qu'un avertissement que personne ne
-                // lit, la construction s'arrête. Un APK de recette est signé par
-                // la clé de recette, ou il n'existe pas.
-                throw GradleException(
-                    "Impossible de construire un APK de recette : android/key.properties est absent.\n" +
-                    "  - Pour un APK de recette : copiez android/key.properties.exemple en android/key.properties\n" +
-                    "    et renseignez la clé de recette (elle reste hors du dépôt).\n" +
-                    "  - Pour essayer une version release sans cette clé, demandez-le explicitement :\n" +
-                    "    ORG_GRADLE_PROJECT_autoriserCleDebogage=true flutter build apk --release\n" +
-                    "  L'APK obtenu porte alors « CN=Android Debug » : ce n'est pas un APK de recette."
-                )
+                // Le coeur de LM2-4 est plus bas, dans le refus attaché aux
+                // tâches release : aucune de ces tâches n'ira jusqu'au bout.
+                // La valeur posée ici ne sert donc jamais à signer quoi que ce
+                // soit ; elle existe parce que Gradle exige une signature pour
+                // configurer le type release.
+                signingConfigs.getByName("debug")
             }
+        }
+    }
+}
+
+// LM2-4 (correctif) : le refus s'attache aux tâches release et non à la
+// configuration du projet.
+//
+// Écrit dans le bloc « buildTypes.release », le refus partait dès que Gradle
+// lisait ce fichier, c'est-à-dire pour TOUTE construction. Sur un poste sans la
+// clé de recette, « flutter build apk --debug » et « flutter run » échouaient
+// eux aussi, en annonçant l'impossibilité de construire un APK de recette que
+// personne n'avait demandé.
+//
+// Attaché aux tâches dont le nom contient « Release », le refus garde toute sa
+// portée : la première d'entre elles s'arrête sans avoir rien produit, que
+// l'on passe par « flutter build apk --release », par « flutter build appbundle »
+// ou par « gradle build », qui dépend d'assembleRelease. Ce qui change, c'est
+// que les constructions de débogage ne sont plus emportées avec.
+if (!cleRecettePresente && !project.hasProperty("autoriserCleDebogage")) {
+    tasks.matching { it.name.contains("Release") }.configureEach {
+        doFirst {
+            throw GradleException(
+                "Impossible de construire un APK de recette : android/key.properties est absent.\n" +
+                "  - Pour un APK de recette : copiez android/key.properties.exemple en android/key.properties\n" +
+                "    et renseignez la clé de recette (elle reste hors du dépôt).\n" +
+                "  - Pour essayer une version release sans cette clé, demandez-le explicitement :\n" +
+                "    ORG_GRADLE_PROJECT_autoriserCleDebogage=true flutter build apk --release\n" +
+                "  L'APK obtenu porte alors « CN=Android Debug » : ce n'est pas un APK de recette.\n" +
+                "  Une construction de débogage, elle, n'a pas besoin de cette clé."
+            )
         }
     }
 }
