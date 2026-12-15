@@ -1,10 +1,13 @@
 // Secure storage: reseller key (Android Keystore-backed), PIN (salted PBKDF2), history of issued licences.
+// LM1-1 : s'y ajoute la clé que le téléphone crée lui-même (voir cle_appareil.dart).
 import 'dart:convert';
 import 'dart:math';
+import 'dart:typed_data';
 
 import 'package:cryptography/cryptography.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
+import 'cle_appareil.dart';
 import 'license_core.dart';
 
 class HistoryEntry {
@@ -47,6 +50,28 @@ class Vault {
 
   Future<void> saveIdentity(ResellerIdentity identity) =>
       _s.write(key: 'identity', value: jsonEncode(identity.toMap()));
+
+  // -- clé du téléphone (LM1-1) -------------------------------------------------------
+  /// La clé créée par ce téléphone, ou `null` tant qu'elle n'existe pas.
+  Future<CleAppareil?> chargerCleAppareil() async {
+    // Le coffre ne rend que du texte : la graine y est rangée en base64.
+    final texte = await _s.read(key: 'cle_appareil');
+    if (texte == null) return null;
+    return CleAppareil(Uint8List.fromList(base64.decode(texte)));
+  }
+
+  /// Rend la clé du téléphone, en la créant si c'est la première ouverture.
+  ///
+  /// La graine est écrite une seule fois : une clé nouvelle à chaque démarrage
+  /// invaliderait le certificat déjà délivré par le CRM.
+  Future<CleAppareil> cleAppareil() async {
+    final existante = await chargerCleAppareil();
+    if (existante != null) return existante;
+    final neuve = await CleAppareil.creer();
+    // Écriture dans le coffre adossé au Keystore : la graine ne sort pas d'ici.
+    await _s.write(key: 'cle_appareil', value: base64.encode(neuve.graine));
+    return neuve;
+  }
 
   // -- PIN ----------------------------------------------------------------------------
   Future<bool> hasPin() async => await _s.read(key: 'pin_hash') != null;

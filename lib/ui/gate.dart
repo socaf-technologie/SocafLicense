@@ -44,6 +44,9 @@ class _GateState extends State<Gate> with WidgetsBindingObserver {
   }
 
   Future<void> _load() async {
+    // LM1-1 : la clé du téléphone existe dès la première ouverture, avant même
+    // qu'un compte soit connu. Le certificat viendra se poser dessus (LM1-3).
+    await _vault.cleAppareil();
     final identity = await _vault.loadIdentity();
     final hasPin = await _vault.hasPin();
     if (!mounted) return;
