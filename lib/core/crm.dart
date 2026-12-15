@@ -12,9 +12,14 @@ const String adresseCrmParDefaut = 'https://gestionbackend.socaftechnologies.com
 /// Une erreur du CRM, telle qu'on la montre à l'opérateur : une phrase
 /// française, pas un code. C'est un revendeur sur un chantier qui la lit.
 class ErreurCrm implements Exception {
-  /// [message] : la phrase montrée telle quelle à l'opérateur.
-  ErreurCrm(this.message);
+  /// [message] : la phrase montrée telle quelle à l'opérateur. [reseau] est
+  /// vrai quand le CRM n'a pas pu être joint : ce n'est pas un refus, et la
+  /// file d'attente doit rester entière (LM1-4).
+  ErreurCrm(this.message, {this.reseau = false});
   final String message;
+
+  /// Vrai quand le CRM était injoignable.
+  final bool reseau;
 
   @override
   String toString() => message; // Sans préfixe : c'est l'opérateur qui lit.
@@ -137,6 +142,26 @@ class Crm {
     return CompteApp.deJson(reponse);
   }
 
+  /// Envoie au registre une licence émise sur le téléphone.
+  ///
+  /// Le contrat rend **200** quand la licence était déjà connue et **201**
+  /// quand elle vient d'être écrite : les deux sont un succès, et c'est ce qui
+  /// permet de rejouer la file sans créer de doublon.
+  Future<void> envoyerLicence(String jetonAcces, String cle) async {
+    await _appel(
+      'POST',
+      '/api/app/licences',
+      jeton: jetonAcces,
+      corps: {'cle': cle},
+      refus: {
+        401: 'La session a expiré. Reconnectez-vous.',
+        403: "Ce compte n'a pas le droit d'envoyer des licences.",
+      },
+      // 422 : le motif exact vient du serveur, mot pour mot celui du contrôle.
+      motifDuServeur: {422},
+    );
+  }
+
   /// Ferme le client. À appeler quand l'app n'en a plus besoin.
   void fermer() => _client.close(force: true);
 
@@ -147,6 +172,7 @@ class Crm {
     Map<String, Object?>? corps,
     String? jeton,
     Map<int, String> refus = const {},
+    Set<int> motifDuServeur = const {},
   }) async {
     HttpClientResponse reponse;
     String texte;
@@ -163,14 +189,20 @@ class Crm {
       texte = await reponse.transform(utf8.decoder).join();
     } on SocketException {
       // Hors réseau : le cas normal sur un chantier, pas une panne.
-      throw ErreurCrm('Le CRM est injoignable. Vérifiez le réseau.');
+      throw ErreurCrm('Le CRM est injoignable. Vérifiez le réseau.', reseau: true);
     } on HttpException {
-      throw ErreurCrm('Le CRM est injoignable. Vérifiez le réseau.');
+      throw ErreurCrm('Le CRM est injoignable. Vérifiez le réseau.', reseau: true);
     }
 
     // Un refus prévu par le contrat devient la phrase qui lui correspond.
     final prevu = refus[reponse.statusCode];
     if (prevu != null) throw ErreurCrm(prevu);
+    // Certains refus portent déjà une phrase juste : on la reprend telle quelle.
+    if (motifDuServeur.contains(reponse.statusCode)) {
+      final lu = jsonDecode(texte);
+      final motif = lu is Map ? lu['detail'] : null;
+      throw ErreurCrm(motif is String ? motif : 'Licence refusée par le CRM.');
+    }
     if (reponse.statusCode >= 400) {
       throw ErreurCrm('Le CRM a refusé la demande (code ${reponse.statusCode}).');
     }

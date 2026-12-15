@@ -12,7 +12,13 @@ import 'crm.dart';
 import 'license_core.dart';
 
 class HistoryEntry {
-  HistoryEntry({required this.date, required this.customer, required this.machine, required this.expires, required this.key});
+  HistoryEntry(
+      {required this.date,
+      required this.customer,
+      required this.machine,
+      required this.expires,
+      required this.key,
+      this.transmise = false});
 
   final String date;
   final String customer;
@@ -20,15 +26,33 @@ class HistoryEntry {
   final String? expires; // null = perpetual
   final String key;
 
-  Map<String, dynamic> toMap() =>
-      {'date': date, 'customer': customer, 'machine': machine, 'expires': expires, 'key': key};
+  /// LM1-4. Vrai une fois la licence enregistrée au registre du CRM.
+  ///
+  /// Fausse par défaut : une licence émise hors réseau attend son tour, et
+  /// les historiques déjà présents sur les téléphones sont relus « à envoyer ».
+  final bool transmise;
+
+  Map<String, dynamic> toMap() => {
+        'date': date,
+        'customer': customer,
+        'machine': machine,
+        'expires': expires,
+        'key': key,
+        'transmise': transmise,
+      };
 
   factory HistoryEntry.fromMap(Map<String, dynamic> m) => HistoryEntry(
       date: m['date'] as String,
       customer: m['customer'] as String,
       machine: m['machine'] as String,
       expires: m['expires'] as String?,
-      key: m['key'] as String);
+      key: m['key'] as String,
+      // Champ absent des anciennes entrées : elles restent donc à envoyer.
+      transmise: m['transmise'] == true);
+
+  /// La même entrée, marquée transmise.
+  HistoryEntry get marquee => HistoryEntry(
+      date: date, customer: customer, machine: machine, expires: expires, key: key, transmise: true);
 }
 
 class PinLockedException implements Exception {
@@ -146,6 +170,20 @@ class Vault {
   Future<void> addHistory(HistoryEntry entry) async {
     final all = await history();
     await _s.write(key: 'history', value: jsonEncode([entry, ...all].map((e) => e.toMap()).toList()));
+  }
+
+  /// Les licences qui n'ont pas encore atteint le registre du CRM (LM1-4).
+  Future<List<HistoryEntry>> aEnvoyer() async =>
+      (await history()).where((e) => !e.transmise).toList();
+
+  /// Marque transmise la licence dont la clé est [cle].
+  ///
+  /// On réécrit tout l'historique : il tient dans un téléphone, et le coffre
+  /// ne sait pas modifier une entrée au milieu.
+  Future<void> marquerTransmise(String cle) async {
+    final tout = await history();
+    final majs = [for (final e in tout) e.key == cle ? e.marquee : e];
+    await _s.write(key: 'history', value: jsonEncode(majs.map((e) => e.toMap()).toList()));
   }
 
   /// Removes everything (key, PIN, history).

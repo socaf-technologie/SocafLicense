@@ -8,6 +8,8 @@ import 'package:path_provider/path_provider.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 import 'package:share_plus/share_plus.dart';
 
+import '../core/crm.dart';
+import '../core/file_envoi.dart';
 import '../core/license_core.dart';
 import '../core/vault.dart';
 import 'scan_page.dart';
@@ -31,7 +33,11 @@ class _HomePageState extends State<HomePage> {
   Widget build(BuildContext context) {
     final pages = [
       NewLicenseTab(vault: widget.vault, identity: widget.identity, onIssued: () => setState(() => _historyVersion++)),
-      HistoryTab(key: ValueKey(_historyVersion), vault: widget.vault, identity: widget.identity),
+      HistoryTab(
+          key: ValueKey(_historyVersion),
+          vault: widget.vault,
+          identity: widget.identity,
+          onChanged: () => setState(() => _historyVersion++)),
       SettingsTab(vault: widget.vault, identity: widget.identity, onReset: widget.onReset),
     ];
     return Scaffold(
@@ -252,10 +258,13 @@ class ResultPage extends StatelessWidget {
 }
 
 class HistoryTab extends StatelessWidget {
-  const HistoryTab({super.key, required this.vault, required this.identity});
+  const HistoryTab({super.key, required this.vault, required this.identity, required this.onChanged});
 
   final Vault vault;
   final ResellerIdentity identity;
+
+  /// Appelé après un envoi, pour relire la file (LM1-4).
+  final VoidCallback onChanged;
 
   /// File for the vendor's licence manager: every key issued on this phone (duplicates are ignored on import).
   Future<void> _export(List<HistoryEntry> items) async {
@@ -277,15 +286,24 @@ class HistoryTab extends StatelessWidget {
           separatorBuilder: (_, _) => const Divider(height: 1),
           itemBuilder: (context, index) {
             if (index == 0) {
+              // Le nombre de licences qui n'ont pas encore atteint le registre.
+              final attente = items.where((e) => !e.transmise).length;
               return Padding(
                 padding: const EdgeInsets.all(12),
-                child: OutlinedButton.icon(onPressed: () => _export(items), icon: const Icon(Icons.upload_file), label: const Text("Exporter l'historique (pour le fournisseur)")),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                  if (attente > 0) BoutonEnvoi(vault: vault, attente: attente, onEnvoye: onChanged),
+                  if (attente > 0) const SizedBox(height: 8),
+                  OutlinedButton.icon(onPressed: () => _export(items), icon: const Icon(Icons.upload_file), label: const Text("Exporter l'historique (pour le fournisseur)")),
+                ]),
               );
             }
             final e = items[index - 1];
             return ListTile(
               title: Text(e.customer),
-              subtitle: Text('${e.machine}\nÉmise le ${e.date} · ${e.expires == null ? 'illimitée' : 'expire le ${e.expires}'}'),
+              // L'état d'envoi se lit sur la ligne : c'est ce que le revendeur
+              // vérifie avant de quitter un chantier.
+              subtitle: Text('${e.machine}\nÉmise le ${e.date} · ${e.expires == null ? 'illimitée' : 'expire le ${e.expires}'}'
+                  ' · ${e.transmise ? 'transmise' : 'à envoyer'}'),
               isThreeLine: true,
               trailing: IconButton(
                   icon: const Icon(Icons.share), onPressed: () => SharePlus.instance.share(ShareParams(text: e.key, subject: 'Licence SOCAF WEIGH AGRI'))),
@@ -349,5 +367,66 @@ class _SettingsTabState extends State<SettingsTab> {
         },
       ),
     ]);
+  }
+}
+
+/// Le bouton qui vide la file des licences à envoyer (LM1-4).
+class BoutonEnvoi extends StatefulWidget {
+  /// [attente] : combien de licences attendent. [onEnvoye] : relire la file.
+  const BoutonEnvoi({super.key, required this.vault, required this.attente, required this.onEnvoye});
+
+  /// Le coffre, qui porte la file et la session.
+  final Vault vault;
+
+  /// Le nombre de licences en attente, montré sur le bouton.
+  final int attente;
+
+  /// Appelé après le passage, qu'il ait tout transmis ou non.
+  final VoidCallback onEnvoye;
+
+  @override
+  State<BoutonEnvoi> createState() => _BoutonEnvoiState();
+}
+
+class _BoutonEnvoiState extends State<BoutonEnvoi> {
+  bool _occupe = false;
+
+  Future<void> _envoyer() async {
+    setState(() => _occupe = true);
+    final crm = Crm();
+    try {
+      final session = await widget.vault.chargerSession();
+      // Sans session, il n'y a pas de jeton : il faut se reconnecter.
+      if (session == null) return _dire('Reconnectez-vous pour envoyer les licences.');
+      final resultat = await FileEnvoi(widget.vault, crm).vider(session.jetons.acces);
+      _dire(_phrase(resultat));
+      widget.onEnvoye();
+    } finally {
+      crm.fermer();
+      if (mounted) setState(() => _occupe = false);
+    }
+  }
+
+  /// Ce qu'on dit à l'opérateur après un passage.
+  String _phrase(ResultatEnvoi resultat) {
+    final debut = resultat.transmises == 0
+        ? 'Aucune licence transmise'
+        : '${resultat.transmises} licence${resultat.transmises > 1 ? 's' : ''} transmise${resultat.transmises > 1 ? 's' : ''}';
+    if (resultat.reseauCoupe) return '$debut. Le CRM est injoignable : le reste attend le réseau.';
+    if (resultat.refusees.isNotEmpty) return '$debut. Refus : ${resultat.refusees.join(' ; ')}';
+    return '$debut.';
+  }
+
+  void _dire(String texte) {
+    if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(texte)));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return FilledButton.icon(
+      onPressed: _occupe ? null : _envoyer,
+      icon: const Icon(Icons.cloud_upload),
+      label: Text(_occupe ? 'Envoi en cours…' : 'Envoyer au CRM (${widget.attente})'),
+    );
   }
 }
