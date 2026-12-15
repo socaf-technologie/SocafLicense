@@ -53,6 +53,14 @@ class _ConnexionPageState extends State<ConnexionPage> {
       final jetons = await crm.connexion(identifiant, _motDePasse.text);
       // Le compte dit le rôle et le revendeur : sans lui, on ne sait rien émettre.
       final compte = await crm.compte(jetons.acces);
+      // LM2-1 : un compte désactivé ou un revendeur révoqué n'émettra rien.
+      // On le dit ici, avant d'ouvrir la session : laisser entrer puis refuser
+      // à l'émission ferait perdre le temps du revendeur devant son client.
+      if (!compte.peutEmettre) {
+        throw RefusDeDroits(compte.revendeurRevoque
+            ? "Le revendeur ${compte.revendeurNom} n'est plus autorisé à émettre des licences : contactez le fournisseur."
+            : "Ce compte a été désactivé : contactez le fournisseur.");
+      }
       await widget.vault.enregistrerSession(jetons, compte);
       // Le mot de passe quitte la mémoire dès qu'il a servi.
       _motDePasse.clear();

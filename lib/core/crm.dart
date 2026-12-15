@@ -25,6 +25,41 @@ class ErreurCrm implements Exception {
   String toString() => message; // Sans préfixe : c'est l'opérateur qui lit.
 }
 
+/// Un refus que l'opérateur ne peut pas lever en réessayant (LM2-1).
+///
+/// Compte désactivé, revendeur révoqué, compte sans rôle d'app : réessayer ou
+/// se reconnecter n'y changera rien. L'app doit le dire et s'arrêter là, au
+/// lieu de renvoyer l'opérateur vers un écran de connexion qui ne servira pas.
+class RefusDeDroits extends ErreurCrm {
+  RefusDeDroits(super.message);
+}
+
+/// Le certificat que le CRM délivre au téléphone (LM2-1, contrat LB9-1).
+class CertificatApp {
+  CertificatApp({
+    required this.certificat,
+    required this.revendeurId,
+    required this.nom,
+    required this.valideJusquau,
+  });
+
+  factory CertificatApp.deJson(Map<String, dynamic> j) => CertificatApp(
+        certificat: j['certificat'] as String,
+        revendeurId: j['revendeur'] as String,
+        nom: j['nom'] as String,
+        // Nul = sans date limite, comme pour le certificat déjà en place.
+        valideJusquau: j['valideJusquau'] == null ? null : DateTime.parse(j['valideJusquau'] as String),
+      );
+
+  /// Le certificat lui-même, à coller dans les clés SW2.
+  final String certificat;
+  final String revendeurId;
+  final String nom;
+
+  /// Dernier jour où ce certificat autorise à émettre ; nul = sans limite.
+  final DateTime? valideJusquau;
+}
+
 /// Les deux jetons rendus par `POST /api/login_check`.
 class Jetons {
   /// [acces] : le JWT, valable une heure. [renouvellement] : le jeton long.
@@ -162,6 +197,30 @@ class Crm {
     );
   }
 
+  /// Demande au CRM un certificat pour la clé publique de ce téléphone.
+  ///
+  /// LM2-1 n'en garde que les refus : c'est LM1-3 qui rangera le certificat
+  /// reçu. Un 403 est définitif — compte désactivé ou revendeur révoqué — et
+  /// se distingue d'un 401, qui demande seulement de se reconnecter.
+  Future<CertificatApp> demanderCertificat(String jetonAcces, String clePubliqueB64) async {
+    final reponse = await _appel(
+      'POST',
+      '/api/app/certificat',
+      jeton: jetonAcces,
+      corps: {'clePublique': clePubliqueB64},
+      refus: {
+        401: 'La session a expiré. Reconnectez-vous.',
+        // Le contrat : compte désactivé, revendeur révoqué, ou sans rôle d'app.
+        403: "Ce revendeur n'est plus autorisé à émettre des licences : contactez le fournisseur.",
+        // 422 : la clé envoyée est inutilisable. C'est un défaut de l'app, pas
+        // une erreur de l'opérateur ; on le lui dit en ces termes.
+        422: "Ce téléphone n'a pas pu présenter sa clé. Réinstallez l'application.",
+      },
+      definitifs: const {403},
+    );
+    return CertificatApp.deJson(reponse);
+  }
+
   /// Ferme le client. À appeler quand l'app n'en a plus besoin.
   void fermer() => _client.close(force: true);
 
@@ -173,6 +232,7 @@ class Crm {
     String? jeton,
     Map<int, String> refus = const {},
     Set<int> motifDuServeur = const {},
+    Set<int> definitifs = const {},
   }) async {
     HttpClientResponse reponse;
     String texte;
@@ -196,7 +256,11 @@ class Crm {
 
     // Un refus prévu par le contrat devient la phrase qui lui correspond.
     final prevu = refus[reponse.statusCode];
-    if (prevu != null) throw ErreurCrm(prevu);
+    if (prevu != null) {
+      // Un refus définitif porte son propre type : l'écran s'arrête au lieu
+      // de proposer une reconnexion qui ne changerait rien.
+      throw definitifs.contains(reponse.statusCode) ? RefusDeDroits(prevu) : ErreurCrm(prevu);
+    }
     // Certains refus portent déjà une phrase juste : on la reprend telle quelle.
     if (motifDuServeur.contains(reponse.statusCode)) {
       final lu = jsonDecode(texte);

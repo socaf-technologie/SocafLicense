@@ -144,7 +144,27 @@ class _NewLicenseTabState extends State<NewLicenseTab> {
 
   @override
   Widget build(BuildContext context) {
+    // LM2-1 : le certificat est-il échu ? On le regarde avant la saisie, pas
+    // après. Un revendeur qui remplit cinq champs devant son client pour
+    // apprendre ensuite qu'il ne pouvait rien émettre a perdu sa visite.
+    final until = widget.identity.validUntil;
+    final aujourdhui = DateTime.now();
+    final echu = until != null && DateTime(aujourdhui.year, aujourdhui.month, aujourdhui.day).isAfter(until);
     return ListView(padding: const EdgeInsets.all(20), children: [
+      if (echu)
+        Card(
+          color: Theme.of(context).colorScheme.errorContainer,
+          margin: const EdgeInsets.only(bottom: 16),
+          child: ListTile(
+            leading: Icon(Icons.gpp_bad_outlined, color: Theme.of(context).colorScheme.onErrorContainer),
+            title: Text('Certificat expiré le ${_jour(until)}',
+                style: TextStyle(color: Theme.of(context).colorScheme.onErrorContainer)),
+            subtitle: Text(
+                "Vous ne pouvez plus émettre de licence. Contactez le fournisseur pour le renouveler ; "
+                "reconnectez-vous ensuite pour recevoir le nouveau certificat.",
+                style: TextStyle(color: Theme.of(context).colorScheme.onErrorContainer)),
+          ),
+        ),
       TextField(
         controller: _machine,
         textCapitalization: TextCapitalization.characters,
@@ -203,10 +223,18 @@ class _NewLicenseTabState extends State<NewLicenseTab> {
         ),
       if (_error != null) Padding(padding: const EdgeInsets.only(top: 12), child: Text(_error!, style: TextStyle(color: Theme.of(context).colorScheme.error))),
       const SizedBox(height: 22),
-      FilledButton.icon(onPressed: _busy ? null : _generate, icon: const Icon(Icons.verified_outlined), label: const Text('Générer la licence')),
+      FilledButton.icon(
+          // Échu : le bouton ne répond plus. L'avertissement en haut dit pourquoi.
+          onPressed: _busy || echu ? null : _generate,
+          icon: const Icon(Icons.verified_outlined),
+          label: const Text('Générer la licence')),
     ]);
   }
 }
+
+/// La date au format du pays : 25/12/2026 (LM2-1).
+String _jour(DateTime d) =>
+    '${d.day.toString().padLeft(2, '0')}/${d.month.toString().padLeft(2, '0')}/${d.year}';
 
 class ResultPage extends StatelessWidget {
   const ResultPage({super.key, required this.issued});
