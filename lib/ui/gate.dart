@@ -1,9 +1,12 @@
 // Start-up flow: import the reseller key -> create a PIN -> unlock -> home. The app locks again after 60 s away.
+// LM1-2 : la connexion au compte du CRM passe devant. Une fois la session ouverte,
+// l'app se déverrouille hors réseau par le code ou l'empreinte.
 import 'package:flutter/material.dart';
 import 'package:local_auth/local_auth.dart';
 
 import '../core/license_core.dart';
 import '../core/vault.dart';
+import 'connexion_page.dart';
 import 'home.dart';
 import 'import_page.dart';
 
@@ -14,7 +17,7 @@ class Gate extends StatefulWidget {
   State<Gate> createState() => _GateState();
 }
 
-enum _Step { loading, import, createPin, locked, open }
+enum _Step { loading, connexion, import, createPin, locked, open }
 
 class _GateState extends State<Gate> with WidgetsBindingObserver {
   final Vault _vault = Vault();
@@ -47,12 +50,22 @@ class _GateState extends State<Gate> with WidgetsBindingObserver {
     // LM1-1 : la clé du téléphone existe dès la première ouverture, avant même
     // qu'un compte soit connu. Le certificat viendra se poser dessus (LM1-3).
     await _vault.cleAppareil();
+    // LM1-2 : la session décide ensuite de l'écran à montrer. Sans compte
+    // connu, rien d'autre n'a de sens.
+    final session = await _vault.chargerSession();  // null = personne n'est connecté.
     final identity = await _vault.loadIdentity();
     final hasPin = await _vault.hasPin();
     if (!mounted) return;
     setState(() {
       _identity = identity;
-      _step = identity == null ? _Step.import : (hasPin ? _Step.locked : _Step.createPin);
+      if (session == null) {
+        _step = _Step.connexion;
+      } else if (identity == null) {
+        // Le certificat n'arrive qu'en LM1-3 : l'import de fichier reste le secours.
+        _step = _Step.import;
+      } else {
+        _step = hasPin ? _Step.locked : _Step.createPin;
+      }
     });
   }
 
@@ -61,6 +74,8 @@ class _GateState extends State<Gate> with WidgetsBindingObserver {
     switch (_step) {
       case _Step.loading:
         return const Scaffold(body: Center(child: CircularProgressIndicator()));
+      case _Step.connexion:
+        return ConnexionPage(vault: _vault, onConnecte: _load);
       case _Step.import:
         return ImportPage(vault: _vault, onImported: _load);
       case _Step.createPin:

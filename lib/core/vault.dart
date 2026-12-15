@@ -8,6 +8,7 @@ import 'package:cryptography/cryptography.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import 'cle_appareil.dart';
+import 'crm.dart';
 import 'license_core.dart';
 
 class HistoryEntry {
@@ -72,6 +73,30 @@ class Vault {
     await _s.write(key: 'cle_appareil', value: base64.encode(neuve.graine));
     return neuve;
   }
+
+  // -- session du CRM (LM1-2) ---------------------------------------------------------
+  /// La session ouverte : les jetons et le compte, ou `null` si personne n'est connecté.
+  ///
+  /// Elle est gardée dans le coffre pour que l'app s'ouvre hors réseau : sur un
+  /// chantier, on ne peut pas rappeler le CRM à chaque démarrage.
+  Future<({Jetons jetons, CompteApp compte})?> chargerSession() async {
+    final texte = await _s.read(key: 'session');
+    if (texte == null) return null;
+    final map = jsonDecode(texte) as Map<String, dynamic>;
+    return (
+      jetons: Jetons.deJson(map['jetons'] as Map<String, dynamic>),
+      compte: CompteApp.deJson(map['compte'] as Map<String, dynamic>),
+    );
+  }
+
+  /// Écrit la session après une connexion réussie.
+  Future<void> enregistrerSession(Jetons jetons, CompteApp compte) => _s.write(
+        key: 'session',
+        value: jsonEncode({'jetons': jetons.versMap(), 'compte': compte.versMap()}),
+      );
+
+  /// Efface la session seule : la clé du téléphone et l'historique restent.
+  Future<void> oublierSession() => _s.delete(key: 'session');
 
   // -- PIN ----------------------------------------------------------------------------
   Future<bool> hasPin() async => await _s.read(key: 'pin_hash') != null;
