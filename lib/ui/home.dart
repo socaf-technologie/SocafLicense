@@ -8,7 +8,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 import 'package:share_plus/share_plus.dart';
 
-import '../core/crm.dart';
+import '../core/envoi_automatique.dart';
 import '../core/file_envoi.dart';
 import '../core/license_core.dart';
 import '../core/vault.dart';
@@ -25,18 +25,62 @@ class HomePage extends StatefulWidget {
   State<HomePage> createState() => _HomePageState();
 }
 
-class _HomePageState extends State<HomePage> {
+class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   int _tab = 0;
   int _historyVersion = 0;
+
+  /// LM1-6 : un seul envoyeur pour toute la page, donc un seul garde contre
+  /// les passages simultanés. Le bouton « Envoyer au CRM » emprunte le même.
+  late final EnvoiAutomatique _envoi = EnvoiAutomatique(widget.vault);
+
+  @override
+  void initState() {
+    super.initState();
+    // Le retour au premier plan est l'un des trois déclencheurs.
+    WidgetsBinding.instance.addObserver(this);
+    // L'ouverture de l'app en est un autre : ce qui attendait part ici.
+    _envoyerEnFond();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState etat) {
+    // Le réseau est souvent revenu pendant que l'app dormait.
+    if (etat == AppLifecycleState.resumed) _envoyerEnFond();
+  }
+
+  /// Lance un passage sans rien attendre de lui : aucune attente, aucun
+  /// message. L'historique n'est relu que si quelque chose est parti.
+  Future<void> _envoyerEnFond() async {
+    final declenchement = await _envoi.declencher();
+    final resultat = declenchement.resultat;
+    if (resultat != null && resultat.transmises > 0 && mounted) {
+      setState(() => _historyVersion++);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
     final pages = [
-      NewLicenseTab(vault: widget.vault, identity: widget.identity, onIssued: () => setState(() => _historyVersion++)),
+      NewLicenseTab(
+          vault: widget.vault,
+          identity: widget.identity,
+          onIssued: () {
+            setState(() => _historyVersion++);
+            // Le troisième déclencheur : une licence vient d'être émise.
+            // L'émission n'attend pas l'envoi, elle est déjà faite.
+            _envoyerEnFond();
+          }),
       HistoryTab(
           key: ValueKey(_historyVersion),
           vault: widget.vault,
           identity: widget.identity,
+          envoi: _envoi,
           onChanged: () => setState(() => _historyVersion++)),
       SettingsTab(vault: widget.vault, identity: widget.identity, onReset: widget.onReset),
     ];
@@ -287,10 +331,13 @@ class ResultPage extends StatelessWidget {
 }
 
 class HistoryTab extends StatelessWidget {
-  const HistoryTab({super.key, required this.vault, required this.identity, required this.onChanged});
+  const HistoryTab({super.key, required this.vault, required this.identity, required this.envoi, required this.onChanged});
 
   final Vault vault;
   final ResellerIdentity identity;
+
+  /// L'envoyeur de la page, partagé avec les envois de fond (LM1-6).
+  final EnvoiAutomatique envoi;
 
   /// Appelé après un envoi, pour relire la file (LM1-4).
   final VoidCallback onChanged;
@@ -320,7 +367,7 @@ class HistoryTab extends StatelessWidget {
               return Padding(
                 padding: const EdgeInsets.all(12),
                 child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                  if (attente > 0) BoutonEnvoi(vault: vault, attente: attente, onEnvoye: onChanged),
+                  if (attente > 0) BoutonEnvoi(envoi: envoi, attente: attente, onEnvoye: onChanged),
                   if (attente > 0) const SizedBox(height: 8),
                   OutlinedButton.icon(onPressed: () => _export(items), icon: const Icon(Icons.upload_file), label: const Text("Exporter l'historique (pour le fournisseur)")),
                 ]),
@@ -402,12 +449,16 @@ class _SettingsTabState extends State<SettingsTab> {
 }
 
 /// Le bouton qui vide la file des licences à envoyer (LM1-4).
+///
+/// LM1-6 : il reste, parce qu'un envoi voulu doit rester possible et dire ce
+/// qu'il a fait. Il emprunte l'envoyeur de la page, donc son garde : il ne
+/// peut pas doubler un envoi de fond.
 class BoutonEnvoi extends StatefulWidget {
   /// [attente] : combien de licences attendent. [onEnvoye] : relire la file.
-  const BoutonEnvoi({super.key, required this.vault, required this.attente, required this.onEnvoye});
+  const BoutonEnvoi({super.key, required this.envoi, required this.attente, required this.onEnvoye});
 
-  /// Le coffre, qui porte la file et la session.
-  final Vault vault;
+  /// L'envoyeur partagé de la page.
+  final EnvoiAutomatique envoi;
 
   /// Le nombre de licences en attente, montré sur le bouton.
   final int attente;
@@ -424,19 +475,24 @@ class _BoutonEnvoiState extends State<BoutonEnvoi> {
 
   Future<void> _envoyer() async {
     setState(() => _occupe = true);
-    final crm = Crm();
     try {
-      final session = await widget.vault.chargerSession();
-      // Sans session, il n'y a pas de jeton : il faut se reconnecter.
-      if (session == null) return _dire('Reconnectez-vous pour envoyer les licences.');
-      final resultat = await FileEnvoi(widget.vault, crm).vider(session.jetons.acces);
+      final declenchement = await widget.envoi.declencher();
+      final resultat = declenchement.resultat;
+      // Pas de passage : l'opérateur a droit à la vraie raison.
+      if (resultat == null) return _dire(_raison(declenchement.motif));
       _dire(_phrase(resultat));
       widget.onEnvoye();
     } finally {
-      crm.fermer();
       if (mounted) setState(() => _occupe = false);
     }
   }
+
+  /// Ce qu'on dit quand la file n'est pas passée.
+  String _raison(MotifSansPassage? motif) => switch (motif) {
+        MotifSansPassage.dejaEnCours => 'Un envoi est déjà en cours.',
+        MotifSansPassage.pasDeSession => 'Reconnectez-vous pour envoyer les licences.',
+        _ => "L'envoi n'a pas pu se faire. Les licences restent en attente.",
+      };
 
   /// Ce qu'on dit à l'opérateur après un passage.
   String _phrase(ResultatEnvoi resultat) {
