@@ -4,6 +4,7 @@
 import 'package:flutter/material.dart';
 import 'package:local_auth/local_auth.dart';
 
+import '../core/crm.dart';
 import '../core/license_core.dart';
 import '../core/vault.dart';
 import 'connexion_page.dart';
@@ -23,6 +24,9 @@ class _GateState extends State<Gate> with WidgetsBindingObserver {
   final Vault _vault = Vault();
   _Step _step = _Step.loading;
   ResellerIdentity? _identity;
+
+  /// LM1-8 : le compte du CRM dit la qualite, revendeur ou technicien.
+  CompteApp? _compte;
   DateTime? _leftAt;
 
   @override
@@ -58,6 +62,7 @@ class _GateState extends State<Gate> with WidgetsBindingObserver {
     if (!mounted) return;
     setState(() {
       _identity = identity;
+      _compte = session?.compte;
       if (session == null) {
         _step = _Step.connexion;
       } else if (identity == null) {
@@ -83,7 +88,7 @@ class _GateState extends State<Gate> with WidgetsBindingObserver {
       case _Step.locked:
         return PinPage(vault: _vault, create: false, title: 'Code PIN', onDone: () => setState(() => _step = _Step.open));
       case _Step.open:
-        return HomePage(vault: _vault, identity: _identity!, onReset: () async {
+        return HomePage(vault: _vault, identity: _identity!, compte: _compte, onReset: () async {
           await _vault.wipe();
           _load();
         });

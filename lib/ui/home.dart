@@ -8,17 +8,23 @@ import 'package:path_provider/path_provider.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 import 'package:share_plus/share_plus.dart';
 
+import '../core/crm.dart';
 import '../core/envoi_automatique.dart';
+import '../core/fichier_telephone.dart';
 import '../core/file_envoi.dart';
 import '../core/license_core.dart';
+import '../core/qualite.dart';
 import '../core/vault.dart';
 import 'scan_page.dart';
 
 class HomePage extends StatefulWidget {
-  const HomePage({super.key, required this.vault, required this.identity, required this.onReset});
+  const HomePage({super.key, required this.vault, required this.identity, required this.compte, required this.onReset});
 
   final Vault vault;
   final ResellerIdentity identity;
+
+  /// Le compte du CRM, ou `null` si la session n'est pas connue (LM1-8).
+  final CompteApp? compte;
   final Future<void> Function() onReset;
 
   @override
@@ -28,6 +34,10 @@ class HomePage extends StatefulWidget {
 class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   int _tab = 0;
   int _historyVersion = 0;
+
+  /// LM1-8 : la qualite sous laquelle la personne agit. Elle ne depend que
+  /// du compte et du certificat, qui ne changent pas tant qu'on reste ici.
+  late final Qualite _qualite = Qualite.deCompte(widget.compte, widget.identity);
 
   /// LM1-6 : un seul envoyeur pour toute la page, donc un seul garde contre
   /// les passages simultanés. Le bouton « Envoyer au CRM » emprunte le même.
@@ -82,10 +92,12 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           identity: widget.identity,
           envoi: _envoi,
           onChanged: () => setState(() => _historyVersion++)),
-      SettingsTab(vault: widget.vault, identity: widget.identity, onReset: widget.onReset),
+      SettingsTab(vault: widget.vault, identity: widget.identity, qualite: _qualite, onReset: widget.onReset),
     ];
     return Scaffold(
-      appBar: AppBar(title: Text('Revendeur : ${widget.identity.name}')),
+      // LM1-8 : « Technicien : son nom » pour un technicien ; rien ne change
+      // pour un vrai revendeur.
+      appBar: AppBar(title: Text(_qualite.libelle)),
       body: pages[_tab],
       bottomNavigationBar: NavigationBar(
         selectedIndex: _tab,
@@ -286,12 +298,38 @@ class ResultPage extends StatelessWidget {
 
   final IssuedLicense issued;
 
+  /// Le nom du fichier .lic, le même pour le partage et l'enregistrement.
+  String get _nomFichier =>
+      'licence_${licenceName(issued.payload).replaceAll(RegExp(r'[^A-Za-z0-9]+'), '_')}.lic';
+
+  /// Le contenu du fichier .lic : la clé, et rien d'autre.
+  String get _contenuFichier => '${issued.key}\n';
+
   Future<void> _shareFile(BuildContext context) async {
     final dir = await getTemporaryDirectory();
-    final name = licenceName(issued.payload).replaceAll(RegExp(r'[^A-Za-z0-9]+'), '_');
-    final file = File('${dir.path}/licence_$name.lic');
-    await file.writeAsString('${issued.key}\n');
+    final file = File('${dir.path}/$_nomFichier');
+    await file.writeAsString(_contenuFichier);
     await SharePlus.instance.share(ShareParams(files: [XFile(file.path)], text: 'Licence SOCAF WEIGH AGRI'));
+  }
+
+  /// LM1-8 : écrit le .lic dans « Téléchargements », que le PC voit par câble.
+  ///
+  /// C'est le chemin du technicien chez un client sans internet : il branche le
+  /// téléphone plutôt que de « partager » vers une application qui, elle,
+  /// demanderait un réseau.
+  Future<void> _enregistrerSurTelephone(BuildContext context) async {
+    String message;
+    try {
+      final chemin = await const FichierTelephone()
+          .enregistrerDansTelechargements(nom: _nomFichier, contenu: _contenuFichier);
+      // Le chemin est dit en entier : le technicien doit le retrouver sur le PC.
+      message = 'Enregistré dans $chemin';
+    } on ErreurEnregistrement catch (erreur) {
+      message = erreur.message;
+    }
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
+    }
   }
 
   @override
@@ -317,6 +355,11 @@ class ResultPage extends StatelessWidget {
               icon: const Icon(Icons.share),
               label: const Text('Partager la clé')),
           OutlinedButton.icon(onPressed: () => _shareFile(context), icon: const Icon(Icons.attach_file), label: const Text('Envoyer le fichier .lic')),
+          // LM1-8 : le chemin du technicien, sans réseau et sans autre app.
+          OutlinedButton.icon(
+              onPressed: () => _enregistrerSurTelephone(context),
+              icon: const Icon(Icons.save_alt),
+              label: const Text('Enregistrer sur le téléphone')),
           OutlinedButton.icon(
               onPressed: () async {
                 await Clipboard.setData(ClipboardData(text: issued.key));
@@ -395,10 +438,13 @@ class HistoryTab extends StatelessWidget {
 }
 
 class SettingsTab extends StatefulWidget {
-  const SettingsTab({super.key, required this.vault, required this.identity, required this.onReset});
+  const SettingsTab({super.key, required this.vault, required this.identity, required this.qualite, required this.onReset});
 
   final Vault vault;
   final ResellerIdentity identity;
+
+  /// La qualite de la personne connectee (LM1-8).
+  final Qualite qualite;
   final Future<void> Function() onReset;
 
   @override
@@ -418,7 +464,10 @@ class _SettingsTabState extends State<SettingsTab> {
   Widget build(BuildContext context) {
     final until = widget.identity.validUntil;
     return ListView(padding: const EdgeInsets.all(20), children: [
-      ListTile(title: const Text('Revendeur'), subtitle: Text('${widget.identity.name} (${widget.identity.id})')),
+      // LM1-8 : « Technicien » et son nom pour un technicien, le revendeur sinon.
+      ListTile(
+          title: Text(widget.qualite.titre),
+          subtitle: Text('${widget.qualite.nom} (${widget.qualite.identifiant})')),
       ListTile(
           title: const Text('Certificat'),
           subtitle: Text(until == null ? 'Sans date limite' : 'Valable pour émettre jusqu\'au ${until.day.toString().padLeft(2, '0')}/${until.month.toString().padLeft(2, '0')}/${until.year}')),

@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import '../core/certificat.dart';
 import '../core/crm.dart';
 import '../core/license_core.dart';
+import '../core/qualite.dart';
 import '../core/vault.dart';
 
 /// Demande l'identifiant et le mot de passe, puis ouvre la session.
@@ -59,8 +60,13 @@ class _ConnexionPageState extends State<ConnexionPage> {
       // On le dit ici, avant d'ouvrir la session : laisser entrer puis refuser
       // à l'émission ferait perdre le temps du revendeur devant son client.
       if (!compte.peutEmettre) {
+        // LM1-8 : un technicien n'est pas le revendeur dont il porte le nom
+        // interne. Lui annoncer « Le revendeur SOCAF interne n'est plus
+        // autorisé » ne lui dirait rien de ce qui le concerne.
         throw RefusDeDroits(compte.revendeurRevoque
-            ? "Le revendeur ${compte.revendeurNom} n'est plus autorisé à émettre des licences : contactez le fournisseur."
+            ? (Qualite.estCompteTechnicien(compte)
+                ? "Les licences ne peuvent plus être émises par ${compte.revendeurNom} : contactez le fournisseur."
+                : "Le revendeur ${compte.revendeurNom} n'est plus autorisé à émettre des licences : contactez le fournisseur.")
             : "Ce compte a été désactivé : contactez le fournisseur.");
       }
       await widget.vault.enregistrerSession(jetons, compte);
