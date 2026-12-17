@@ -88,7 +88,10 @@ class _GateState extends State<Gate> with WidgetsBindingObserver {
       case _Step.locked:
         return PinPage(vault: _vault, create: false, title: 'Code PIN', onDone: () => setState(() => _step = _Step.open));
       case _Step.open:
-        return HomePage(vault: _vault, identity: _identity!, compte: _compte, onReset: () async {
+        return HomePage(vault: _vault, identity: _identity!, compte: _compte,
+            // LM2-6 : la session vient d'être effacée faute de renouvellement.
+            // Relire décide du même coup de l'écran : ici, la connexion.
+            onSessionPerdue: _load, onReset: () async {
           await _vault.wipe();
           _load();
         });

@@ -16,6 +16,13 @@ enum MotifSansPassage {
 
   /// Le passage s'est interrompu d'une manière qu'un envoi de fond tait.
   echec,
+
+  /// La session ne vaut plus rien et le renouvellement l'a confirmé (LM2-6).
+  ///
+  /// Elle vient d'être effacée, la file et la clé restées entières : l'écran
+  /// de connexion doit revenir, sans quoi l'opérateur n'a aucun moyen de la
+  /// rouvrir et ses licences dorment sur le téléphone.
+  sessionPerdue,
 }
 
 /// Ce qu'un appel à [EnvoiAutomatique.declencher] a donné.
@@ -45,6 +52,11 @@ class Declenchement {
 /// l'app s'ouvre, l'app revient au premier plan. Le bouton « Envoyer au CRM »
 /// reste et passe par ici lui aussi, de sorte que deux envois ne se croisent
 /// jamais : le garde est unique parce que l'objet l'est.
+///
+/// LM2-6 ajoute le cas qui manquait : un technicien resté hors réseau toute la
+/// journée retrouve un jeton d'accès périmé. La file se renouvelle alors elle
+/// même, une fois, et repart ; et si le jeton long est mort lui aussi, la
+/// session est effacée pour que l'écran de connexion revienne.
 ///
 /// Deux règles tiennent tout le reste. L'émission hors réseau ne doit jamais
 /// attendre cet objet : [declencher] ne lève donc aucune exception, quoi qu'il
@@ -84,7 +96,28 @@ class EnvoiAutomatique {
       final session = await vault.chargerSession();
       if (session == null) return const Declenchement.sansPassage(MotifSansPassage.pasDeSession);
       crm = _fabriqueCrm();
-      return Declenchement.passe(await FileEnvoi(vault, crm).vider(session.jetons.acces));
+      final file = FileEnvoi(vault, crm);
+      final premier = await file.vider(session.jetons.acces);
+      // Le cas ordinaire : rien à renouveler, le compte rendu part tel quel.
+      if (!premier.sessionExpiree) return Declenchement.passe(premier);
+
+      // Le jeton d'accès a vécu. Le jeton long en obtient un neuf sans
+      // déranger personne, et la file repart aussitôt derrière.
+      final Jetons neufs;
+      try {
+        neufs = await crm.renouveler(session.jetons.renouvellement);
+      } on ErreurCrm catch (erreur) {
+        // Une coupure pendant le renouvellement n'apprend rien sur la session :
+        // on garde tout en l'état et le prochain déclencheur réessaiera.
+        if (erreur.reseau) return Declenchement.passe(premier);
+        // Le jeton long est mort lui aussi : la session n'est plus
+        // récupérable. On efface la session seule — la file des licences et la
+        // clé du téléphone restent — pour que la connexion redevienne possible.
+        await vault.oublierSession();
+        return const Declenchement.sansPassage(MotifSansPassage.sessionPerdue);
+      }
+      await vault.enregistrerSession(neufs, session.compte);
+      return Declenchement.passe(await file.vider(neufs.acces));
     } catch (_) {
       // Un envoi de fond ne remonte pas ses ennuis : il ne doit jamais
       // empêcher d'émettre une licence hors réseau. Le bouton, lui, reste
