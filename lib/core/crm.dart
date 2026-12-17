@@ -34,6 +34,17 @@ class RefusDeDroits extends ErreurCrm {
   RefusDeDroits(super.message);
 }
 
+/// Une session que le CRM ne reconnaît plus : son jeton d'accès a vécu (LM2-6).
+///
+/// Elle se distingue d'un [ErreurCrm] ordinaire parce qu'elle se répare sans
+/// personne : le jeton de renouvellement en obtient un neuf. Elle se distingue
+/// d'un [RefusDeDroits] parce que le compte, lui, a toujours ses droits. Quand
+/// le renouvellement lui-même se fait refuser, c'est la session entière qui est
+/// perdue, et il faut alors redemander la connexion.
+class SessionExpiree extends ErreurCrm {
+  SessionExpiree(super.message);
+}
+
 /// Le certificat que le CRM délivre au téléphone (LM2-1, contrat LB9-1).
 class CertificatApp {
   CertificatApp({
@@ -162,6 +173,23 @@ class Crm {
     return Jetons.deJson(reponse);
   }
 
+  /// Rend un couple de jetons neuf sans redemander le mot de passe (LM2-6).
+  ///
+  /// Contrat `licences-admin` 1.0.0, `POST /api/token/refresh` : la route ne
+  /// demande pas d'en-tête `Authorization`, seulement le jeton long dans le
+  /// corps. Un 401 veut dire que ce jeton long est lui aussi mort, et c'est
+  /// la seule situation où il faut vraiment redemander la connexion.
+  Future<Jetons> renouveler(String jetonRenouvellement) async {
+    final reponse = await _appel(
+      'POST',
+      '/api/token/refresh',
+      corps: {'refresh_token': jetonRenouvellement},
+      refus: {401: 'La session a expiré. Reconnectez-vous.'},
+      expirees: const {401},
+    );
+    return Jetons.deJson(reponse);
+  }
+
   /// Dit à qui appartient le jeton et sous quel revendeur il émet.
   Future<CompteApp> compte(String jetonAcces) async {
     final reponse = await _appel(
@@ -194,6 +222,8 @@ class Crm {
       },
       // 422 : le motif exact vient du serveur, mot pour mot celui du contrôle.
       motifDuServeur: {422},
+      // LM2-6 : un 401 ici n'est pas un refus de la licence mais du jeton.
+      expirees: const {401},
     );
   }
 
@@ -233,6 +263,7 @@ class Crm {
     Map<int, String> refus = const {},
     Set<int> motifDuServeur = const {},
     Set<int> definitifs = const {},
+    Set<int> expirees = const {},
   }) async {
     HttpClientResponse reponse;
     String texte;
@@ -257,8 +288,11 @@ class Crm {
     // Un refus prévu par le contrat devient la phrase qui lui correspond.
     final prevu = refus[reponse.statusCode];
     if (prevu != null) {
-      // Un refus définitif porte son propre type : l'écran s'arrête au lieu
-      // de proposer une reconnexion qui ne changerait rien.
+      // Une session expirée porte son propre type : l'appelant peut la
+      // renouveler seul, là où un refus ordinaire demande une décision.
+      if (expirees.contains(reponse.statusCode)) throw SessionExpiree(prevu);
+      // Un refus définitif porte le sien : l'écran s'arrête au lieu de
+      // proposer une reconnexion qui ne changerait rien.
       throw definitifs.contains(reponse.statusCode) ? RefusDeDroits(prevu) : ErreurCrm(prevu);
     }
     // Certains refus portent déjà une phrase juste : on la reprend telle quelle.

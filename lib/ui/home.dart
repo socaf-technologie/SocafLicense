@@ -18,7 +18,13 @@ import '../core/vault.dart';
 import 'scan_page.dart';
 
 class HomePage extends StatefulWidget {
-  const HomePage({super.key, required this.vault, required this.identity, required this.compte, required this.onReset});
+  const HomePage(
+      {super.key,
+      required this.vault,
+      required this.identity,
+      required this.compte,
+      required this.onReset,
+      required this.onSessionPerdue});
 
   final Vault vault;
   final ResellerIdentity identity;
@@ -26,6 +32,11 @@ class HomePage extends StatefulWidget {
   /// Le compte du CRM, ou `null` si la session n'est pas connue (LM1-8).
   final CompteApp? compte;
   final Future<void> Function() onReset;
+
+  /// LM2-6 : appelé quand la session a été effacée faute de renouvellement.
+  /// La porte relit alors l'état et montre l'écran de connexion, au lieu de
+  /// laisser l'opérateur devant un compteur qui ne descend jamais.
+  final VoidCallback onSessionPerdue;
 
   @override
   State<HomePage> createState() => _HomePageState();
@@ -68,6 +79,12 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   /// message. L'historique n'est relu que si quelque chose est parti.
   Future<void> _envoyerEnFond() async {
     final declenchement = await _envoi.declencher();
+    // LM2-6 : le seul ennui qu'un envoi de fond ne doit pas taire. Sans cela
+    // l'opérateur reste devant un compteur figé, sans moyen de se reconnecter.
+    if (declenchement.motif == MotifSansPassage.sessionPerdue) {
+      if (mounted) widget.onSessionPerdue();
+      return;
+    }
     final resultat = declenchement.resultat;
     if (resultat != null && resultat.transmises > 0 && mounted) {
       setState(() => _historyVersion++);
@@ -540,6 +557,7 @@ class _BoutonEnvoiState extends State<BoutonEnvoi> {
   String _raison(MotifSansPassage? motif) => switch (motif) {
         MotifSansPassage.dejaEnCours => 'Un envoi est déjà en cours.',
         MotifSansPassage.pasDeSession => 'Reconnectez-vous pour envoyer les licences.',
+        MotifSansPassage.sessionPerdue => 'La session a expiré. Reconnectez-vous ; vos licences restent en attente.',
         _ => "L'envoi n'a pas pu se faire. Les licences restent en attente.",
       };
 
